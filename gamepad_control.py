@@ -2,7 +2,7 @@
 """
 gamepad_control.py
 ------------------
-Logitech F310 controller input handler — threaded, lag-free.
+2.4G Wireless Twin USB joystick controller input handler — threaded, lag-free.
 
 The fix for joystick lag
 -------------------------
@@ -18,18 +18,18 @@ is no queue to drain, so the robot responds in real time.
 
 Controller setup
 ----------------
-  • Flip the switch on the BACK of the F310 to 'X' (XInput mode).
+  • Connect 2.4G wireless USB dongle to Raspberry Pi
   • Verify detection: python3 -c "import inputs; print(inputs.devices.gamepads)"
 
 Button layout
 -------------
-  Left  stick  ↑↓   Forward / Back   (always active)
-  Left  stick  ←→   Strafe           (always active)
-  Right stick  ←→   Spin / Rotate    (always active)
-  A  (green)        Arm → Position 1
-  Y  (yellow)       Arm → Position 2
-  X  (blue)         Toggle claw open / closed  (edge-detected)
-  Back              Arm → Home
+  Left  stick  ↑↓   Forward / Back    (always active)  — ABS_Y
+  Left  stick  ←→   Strafe            (always active)  — ABS_X
+  Right stick  ←→   Spin / Rotate     (always active)  — ABS_Z
+  A  (green)        Arm → Position 1                   — BTN_THUMB2
+  Y  (yellow)       Arm → Position 2                   — BTN_TRIGGER
+  X  (blue)         Toggle claw open / closed          — BTN_TOP
+  Back              Arm → Home                         — [TBD - test needed]
 """
 
 import time
@@ -59,10 +59,15 @@ class RobotCmds:
 
 
 # ─────────────────────────────────────────────
-#  F310 XInput axis / button codes
+#  Wireless Twin USB joystick axis ranges
 # ─────────────────────────────────────────────
+#  Axes report values 0-255 with 128 as center:
+#    0   = left/up
+#    128 = center
+#    255 = right/down
 
-_AXIS_RANGE = 32767
+_AXIS_CENTER = 128
+_AXIS_MAX = 255
 _DEADZONE   = 0.08   # normalised — tune up if your stick drifts at rest
 
 
@@ -72,7 +77,7 @@ _DEADZONE   = 0.08   # normalised — tune up if your stick drifts at rest
 
 class GamepadControl:
     """
-    Reads a Logitech F310 (XInput mode) in a background thread.
+    Reads a 2.4G Wireless Twin USB joystick in a background thread.
     Call get_cmds() from your main loop — always returns the current state
     with zero event-queue lag.
     """
@@ -83,14 +88,14 @@ class GamepadControl:
         # ── Raw hardware state (written by reader thread) ──
         self._lock = threading.Lock()
 
-        self._ax_left_x:  int = 0    # ABS_X
-        self._ax_left_y:  int = 0    # ABS_Y
-        self._ax_right_x: int = 0    # ABS_RX
+        self._ax_left_x:  int = 128   # ABS_X  (0-255, 128=center)
+        self._ax_left_y:  int = 128   # ABS_Y  (0-255, 128=center)
+        self._ax_right_z: int = 128   # ABS_Z  (0-255, 128=center) — right stick horizontal
 
-        self._btn_a:    bool = False  # BTN_SOUTH
-        self._btn_x:    bool = False  # BTN_WEST  — claw
-        self._btn_y:    bool = False  # BTN_NORTH
-        self._btn_back: bool = False  # BTN_SELECT
+        self._btn_a:    bool = False  # BTN_THUMB2
+        self._btn_x:    bool = False  # BTN_TOP  — claw
+        self._btn_y:    bool = False  # BTN_TRIGGER
+        self._btn_back: bool = False  # [BTN_BASE2]
 
         # ── Edge-detection state (read only from get_cmds) ──
         self._btn_x_prev: bool = False
@@ -112,16 +117,17 @@ class GamepadControl:
         with self._lock:
             ax_lx    = self._ax_left_x
             ax_ly    = self._ax_left_y
-            ax_rx    = self._ax_right_x
+            ax_rz    = self._ax_right_z
             btn_a    = self._btn_a
             btn_x    = self._btn_x
             btn_y    = self._btn_y
             btn_back = self._btn_back
 
-        # Normalise axes and apply deadzone
-        drive_x   = self._deadzone(-ax_ly / _AXIS_RANGE)   # invert Y: push up = positive
-        drive_y   = self._deadzone( ax_lx / _AXIS_RANGE)
-        drive_rot = self._deadzone( ax_rx / _AXIS_RANGE)
+        # Normalise axes (0-255 range to -1.0…+1.0) and apply deadzone
+        # Center is at 128, so subtract 128 then divide by 127 to get -1…+1 range
+        drive_x   = self._deadzone(-(ax_ly - _AXIS_CENTER) / 127.0)   # invert Y: push up = positive
+        drive_y   = self._deadzone( (ax_lx - _AXIS_CENTER) / 127.0)
+        drive_rot = self._deadzone( (ax_rz - _AXIS_CENTER) / 127.0)
 
         # Claw toggle: fires only on the rising edge (press, not hold)
         claw_toggle = btn_x and not self._btn_x_prev
@@ -173,11 +179,11 @@ class GamepadControl:
         match ev.code:
             case "ABS_X":      self._ax_left_x  = ev.state
             case "ABS_Y":      self._ax_left_y  = ev.state
-            case "ABS_RX":     self._ax_right_x = ev.state
-            case "BTN_SOUTH":  self._btn_a    = bool(ev.state)
-            case "BTN_NORTH":   self._btn_x    = bool(ev.state)
-            case "BTN_WEST":  self._btn_y    = bool(ev.state)
-            case "BTN_SELECT": self._btn_back = bool(ev.state)
+            case "ABS_Z":      self._ax_right_z = ev.state    # Right stick horizontal
+            case "BTN_THUMB2": self._btn_a      = bool(ev.state)  # A button (green)
+            case "BTN_TOP":    self._btn_x      = bool(ev.state)  # X button (blue) — claw
+            case "BTN_TRIGGER": self._btn_y     = bool(ev.state)  # Y button (yellow)
+            case "BTN_THUMB": self._btn_back = bool(ev.state)
 
     # ── Helpers ───────────────────────────────────────────
 
@@ -198,13 +204,13 @@ class GamepadControl:
             pads = inputs.devices.gamepads
             if pads:
                 print(f"[Gamepad] Connected: {pads[0]}")
-                print("[Gamepad] Make sure the F310 back switch is set to 'X' (XInput mode).")
+                print("[Gamepad] 2.4G Wireless Twin USB joystick detected.")
                 return pads[0]
             print(f"[Gamepad] No controller found. Retrying [{attempt + 1}/{retries}]…")
             time.sleep(1)
         raise RuntimeError(
-            "Logitech F310 not detected.\n"
-            "  • Check USB connection\n"
-            "  • Flip the back switch to 'X' (XInput mode)\n"
+            "2.4G Wireless Twin USB joystick not detected.\n"
+            "  • Check USB wireless dongle connection\n"
+            "  • Make sure dongle is powered on\n"
             "  • Run:  python3 -c \"import inputs; print(inputs.devices.gamepads)\""
         )
