@@ -183,7 +183,11 @@ class GamepadControl:
             case "BTN_THUMB2": self._btn_a      = bool(ev.state)  # A button (green)
             case "BTN_TOP":    self._btn_x      = bool(ev.state)  # X button (blue) — claw
             case "BTN_TRIGGER": self._btn_y     = bool(ev.state)  # Y button (yellow)
+<<<<<<< HEAD
             case "BTN_THUMB": self._btn_back = bool(ev.state)
+=======
+            case "[BTN_BASE3]": self._btn_back = bool(ev.state)
+>>>>>>> 95f233eebe463f1b78e7a5b8b62d824ec897052e
 
     # ── Helpers ───────────────────────────────────────────
 
