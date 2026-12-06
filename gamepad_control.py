@@ -66,8 +66,8 @@ class RobotCmds:
 #    128 = center
 #    255 = right/down
 
-_AXIS_CENTER = 128
-_AXIS_MAX = 255
+_AXIS_CENTER = 0
+_AXIS_MAX = 32768
 _DEADZONE   = 0.08   # normalised — tune up if your stick drifts at rest
 
 
@@ -88,9 +88,9 @@ class GamepadControl:
         # ── Raw hardware state (written by reader thread) ──
         self._lock = threading.Lock()
 
-        self._ax_left_x:  int = 128   # ABS_X  (0-255, 128=center)
-        self._ax_left_y:  int = 128   # ABS_Y  (0-255, 128=center)
-        self._ax_right_z: int = 128   # ABS_Z  (0-255, 128=center) — right stick horizontal
+        self._ax_left_x:  int = 0   # ABS_X  (0-255, 128=center)
+        self._ax_left_y:  int = 0   # ABS_Y  (0-255, 128=center)
+        self._ax_right_x: int = 0   # ABS_Z  (0-255, 128=center) — right stick horizontal
 
         self._btn_a:    bool = False  # BTN_THUMB2
         self._btn_x:    bool = False  # BTN_TOP  — claw
@@ -117,17 +117,21 @@ class GamepadControl:
         with self._lock:
             ax_lx    = self._ax_left_x
             ax_ly    = self._ax_left_y
-            ax_rz    = self._ax_right_z
+            ax_rx    = self._ax_right_x
             btn_a    = self._btn_a
             btn_x    = self._btn_x
             btn_y    = self._btn_y
             btn_back = self._btn_back
 
-        # Normalise axes (0-255 range to -1.0…+1.0) and apply deadzone
-        # Center is at 128, so subtract 128 then divide by 127 to get -1…+1 range
-        drive_x   = self._deadzone(-(ax_ly - _AXIS_CENTER) / 127.0)   # invert Y: push up = positive
-        drive_y   = self._deadzone( (ax_lx - _AXIS_CENTER) / 127.0)
-        drive_rot = self._deadzone( (ax_rz - _AXIS_CENTER) / 127.0)
+        # Normalise axes (-32768 to 32767 range -> -1.0…+1.0)
+        norm_lx = ax_lx / 32768.0
+        norm_ly = ax_ly / 32768.0
+        norm_rx = ax_rx / 32768.0
+
+        # Apply deadzone
+        drive_x   = self._deadzone(-norm_ly)   # invert Y: push up = positive
+        drive_y   = self._deadzone(norm_lx)
+        drive_rot = self._deadzone(norm_rx)
 
         # Claw toggle: fires only on the rising edge (press, not hold)
         claw_toggle = btn_x and not self._btn_x_prev
@@ -179,11 +183,11 @@ class GamepadControl:
         match ev.code:
             case "ABS_X":      self._ax_left_x  = ev.state
             case "ABS_Y":      self._ax_left_y  = ev.state
-            case "ABS_Z":      self._ax_right_z = ev.state    # Right stick horizontal
-            case "BTN_THUMB2": self._btn_a      = bool(ev.state)  # A button (green)
-            case "BTN_TOP":    self._btn_x      = bool(ev.state)  # X button (blue) — claw
-            case "BTN_TRIGGER": self._btn_y     = bool(ev.state)  # Y button (yellow)
-            case "BTN_THUMB": self._btn_back = bool(ev.state)
+            case "ABS_RX":      self._ax_right_x = ev.state    # Right stick horizontal
+            case "BTN_SOUTH": self._btn_a      = bool(ev.state)  # A button (green)
+            case "BTN_NORTH":    self._btn_x      = bool(ev.state)  # X button (blue) — claw
+            case "BTN_WEST": self._btn_y     = bool(ev.state)  # Y button (yellow)
+            case "BTN_EAST": self._btn_back = bool(ev.state)
 
     # ── Helpers ───────────────────────────────────────────
 
